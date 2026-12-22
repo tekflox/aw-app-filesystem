@@ -1,76 +1,64 @@
 {
   "manifest_version": 1,
-  "id": "aw-app-template",
-  "name": "App Template",
-  "version": "0.83.0",
-  "description": "TEMPLATE \u2014 the fastest way to start a new aw-workspace app. Install it and you have a working app on day one: a `template` CLI that prints a configurable greeting, its own window in the Apps grid, and an HTTP + WebSocket backend \u2014 with tests and marketplace release already wired. The scaffold names its app, CLI, route and Python package after itself, so renaming every `template` occurrence to your app's name is the whole rename; see README.md.",
-  "tier": "inprocess",
+  "id": "filesystem",
+  "name": "Filesystem",
+  "version": "0.1.0",
+  "description": "Read-only named remote folders (SFTP, FTP/FTPS, S3-compatible, SMB2/3) mounted with rclone FUSE under a shared root. Settings > Filesystem creates, tests, mounts, unmounts and removes definitions; credentials stay in the workspace vault; running consumers and workspace agents read the mounts at /workspace-remote/<name>.",
+  "icon": "folder",
+  "tier": "container",
   "requires_ui_refresh": true,
   "publisher": "TekFlox",
   "resource_estimate": {
     "cpu": "low",
-    "memory": "low",
-    "disk": "low"
+    "memory": "~200 MB",
+    "disk": "~100 MB"
   },
   "runtime": {
-    "python": ">=3.11",
-    "entrypoint": "template_app.plugin:TemplateAppPlugin",
-    "pip_requires": [],
-    "standalone": {
-      "module": "template_app",
-      "default_port": 9400
-    }
+    "image": "ghcr.io/tekflox/aw-app-filesystem:latest",
+    "port": 8090,
+    "resources": {
+      "cpus": 1,
+      "mem_mb": 512
+    },
+    "host_power_optional": [
+      "fuse"
+    ],
+    "volumes": [
+      {
+        "source": "$AW_APP_DATA",
+        "target": "/data",
+        "mode": "rw",
+        "reason": "Persistent named definitions (no secret values: only vault secret names) and pending vault approval ids."
+      },
+      {
+        "source": "$AW_REMOTE_MOUNTS_ROOT",
+        "target": "/mnt/remote-mounts",
+        "mode": "rw",
+        "reason": "The shared mount root prepared by aw-remote-host. Every rclone FUSE mount is made under it so subscribing apps and workspace agents see it read-only. Expands to nothing on a host that did not provide the root: the app then shows Unsupported."
+      }
+    ]
   },
   "permissions": [
-    "commands:install",
-    "fs:workspace-data",
-    "routes:register",
-    "ui:code",
-    "ui:slots:core.nav",
-    "notifications:send"
+    "containers:manage",
+    "host:device-fuse",
+    "fs:workspace-data"
   ],
   "contributes": {
-    "system_clis": [
-      {
-        "name": "template",
-        "installer": "scripts/install_template.sh",
-        "verify": "template --version"
-      }
-    ],
-    "routes": [
-      {
-        "prefix": "/api/apps/aw-app-template"
-      }
-    ],
     "windows": [
       {
-        "id": "aw-app-template.reference",
-        "title": "App Event Reference",
+        "id": "filesystem.settings",
+        "title": "Filesystem",
+        "icon": "folder",
         "body": {
-          "type": "managed_app",
-          "app_id": "aw-app-template",
-          "url": "/api/apps/aw-app-template/template"
+          "type": "declarative",
+          "spec": "windows/settings.json"
         }
       }
     ],
-    "event_hooks": [
+    "settings_panels": [
       {
-        "event": "reference_open",
-        "action": {
-          "type": "open_window",
-          "window": "aw-app-template.reference"
-        }
-      }
-    ],
-    "frontend": {
-      "mode": "component",
-      "bundle": "ui/dist/template.js"
-    },
-    "skills": [
-      {
-        "id": "aw-create-app",
-        "path": "skills/aw-create-app/SKILL.md",
-        "description": "How to author a decoupled aw-workspace app from this template \u2014 manifest, tiers, capabilities, contributes, backend routes (HTTP+WS), frontend code, standalone mode, window widgets, install + marketplace release."
+        "id": "filesystem.settings",
+        "window": "filesystem.settings"
       }
     ],
     "knowledge": {
@@ -80,15 +68,24 @@
   "config_schema": {
     "type": "object",
     "properties": {
-      "greeting": {
-        "type": "string",
-        "default": "Hello",
-        "description": "Word the installed `template` command prints before the target name, e.g. \"Hello, world!\"."
+      "auto_start": {
+        "type": "boolean",
+        "default": true,
+        "title": "Auto-start",
+        "description": "Start this app automatically when the workspace starts. Definitions persist but every mount comes back disconnected: nothing remounts itself."
       }
     },
     "required": []
   },
-  "config_visible": false,
-  "dependencies": {},
+  "dependencies": {
+    "apps": [
+      {
+        "id": "secrets",
+        "version": ">=0.1.0",
+        "required": true,
+        "reason": "Credentials are read from the workspace vault through the secrets app, one approval-gated read per mount or test."
+      }
+    ]
+  },
   "migrations": {}
 }
