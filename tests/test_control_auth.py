@@ -170,3 +170,19 @@ def test_audit_line_names_actor_on_mutations(armed, caplog):
         c.post("/api/definitions", json=BODY)
     lines = [r.getMessage() for r in caplog.records]
     assert lines == ["audit actor=op-1 POST /api/definitions"]
+
+
+def test_audit_line_reaches_stderr_with_default_logging(armed):
+    """No caplog: a fresh process with only uvicorn's logging must still emit it."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent("""
+        import sys; sys.path.insert(0, "tests")
+        from fastapi.testclient import TestClient
+        from filesystem_app.api import build_app
+        from test_mounter_api import World, OPERATOR, TOKEN, BODY
+        import tempfile, pathlib
+        w = World(pathlib.Path(tempfile.mkdtemp()))
+        TestClient(build_app(w.mgr, proxy_token=TOKEN), headers=OPERATOR).post("/api/definitions", json=BODY)
+    """)
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert "audit actor=op-1 POST /api/definitions" in r.stderr, r.stderr

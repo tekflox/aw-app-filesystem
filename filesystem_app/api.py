@@ -23,6 +23,13 @@ from .store import Store
 from .vault import Pending, Vault
 
 log = logging.getLogger("filesystem.audit")
+if not log.handlers:
+    # uvicorn only configures its own loggers; without a handler here the INFO
+    # audit line would be dropped by the root logger's WARNING default.
+    _h = logging.StreamHandler()
+    _h.setFormatter(logging.Formatter("%(asctime)s %(name)s %(message)s"))
+    log.addHandler(_h)
+    log.setLevel(logging.INFO)
 
 # Contract of core's reverse proxy for mounter apps (aw-workspace #97).
 PROXY_TOKEN_ENV = "AW_APP_PROXY_TOKEN"
