@@ -1,0 +1,15 @@
+{
+  "layout": "stack",
+  "regions": [
+    {
+      "id": "filesystem",
+      "widgets": [
+        {
+          "type": "iframe",
+          "title": "Filesystem",
+          "src": "/api/apps/filesystem/"
+        }
+      ]
+    }
+  ]
+}
