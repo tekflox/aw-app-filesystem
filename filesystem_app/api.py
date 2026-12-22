@@ -86,6 +86,7 @@ class ControlAuth:
                 (b"content-length", str(len(_DENIED)).encode()),
                 (b"cache-control", b"no-store")]})
             return await send({"type": "http.response.body", "body": _DENIED})
+        scope["aw_actor"] = actor
         if scope["type"] == "http" and scope.get("method") not in ("GET", "HEAD", "OPTIONS"):
             log.info("audit actor=%s %s %s", actor, scope.get("method"), scope.get("path"))
         await self.app(scope, receive, send)
@@ -174,11 +175,11 @@ def build_app(manager: Manager | None = None, clean_on_start: bool = True,
         return {"ok": True}
 
     @app.post("/api/definitions/{name}/test")
-    def test(name: str):
-        return mgr.test(name)
+    def test(name: str, request: Request):
+        return mgr.test(name, actor=request.scope.get("aw_actor", ""))
 
     @app.post("/api/definitions/{name}/mount")
-    def mount(name: str, body: dict = Body(default={})):
+    def mount(name: str, request: Request, body: dict = Body(default={})):
         d = mgr.store.get(name)
         aud = (body or {}).get("audience")
         digest = audience_digest(aud) if aud else ""
@@ -190,7 +191,7 @@ def build_app(manager: Manager | None = None, clean_on_start: bool = True,
         elif not d.get("audience") or not digest or digest != d["audience"].get("digest"):
             raise FsError("audience_unconfirmed",
                           "the sharing disclosure has not been confirmed for the current audience")
-        return mgr.mount(name)
+        return mgr.mount(name, actor=request.scope.get("aw_actor", ""))
 
     @app.post("/api/definitions/{name}/unmount")
     def unmount(name: str):

@@ -13,10 +13,12 @@ import os
 import re
 import shutil
 import subprocess
+import hashlib
 import threading
 import time
 import uuid
 from collections import deque
+from urllib.parse import urlsplit
 from typing import Callable
 
 from . import engine
@@ -31,6 +33,44 @@ _OCT = re.compile(r"\\([0-7]{3})")
 
 def _unescape(s: str) -> str:
     return _OCT.sub(lambda m: chr(int(m.group(1), 8)), s)
+
+
+def destination(d: dict) -> str:
+    """``protocol://host:port/path`` for the approver. Built from validated
+    fields only; any userinfo/query in an endpoint is dropped and the result
+    is scrubbed, so it can never carry a credential."""
+    proto, path = d["protocol"], str(d.get("remote_root") or "").strip("/")
+    host, port = d.get("host") or "", d.get("port")
+    if proto == "s3" and d.get("endpoint"):
+        u = urlsplit(d["endpoint"])
+        host = u.hostname or ""
+        if ":" in host:
+            host = f"[{host}]"
+        port = u.port or (443 if u.scheme == "https" else 80)
+        base = u.path.strip("/")
+        path = "/".join(p for p in (base, path) if p)
+        proto = f"s3+{u.scheme}"
+    elif proto == "s3":
+        host = "s3.amazonaws.com"
+    return scrub(f"{proto}://{host}:{port}/{path}", limit=300)
+
+
+def destination_digest(d: dict) -> str:
+    """Stable fingerprint of everything that decides *where* this definition
+    connects. A change makes the vault request text (and the pending-request
+    key derived from it) different, so the human is asked again."""
+    parts = [d.get("protocol"), d.get("host"), d.get("port"), d.get("remote_root"),
+             d.get("endpoint"), d.get("username"), d.get("secret")]
+    return hashlib.sha256(repr(parts).encode()).hexdigest()[:10]
+
+
+def approval_text(op: str, d: dict, actor: str) -> str:
+    """What the vault approver reads: operation, acting subject, destination.
+    Never a credential."""
+    who = scrub(re.sub(r"[\x00-\x1f\x7f]", "", actor or ""), limit=64) or "unknown"
+    verb = {"test": "Test connection to", "mount": "Mount (read-only)"}[op]
+    return (f"{verb} {destination(d)} for remote folder '{d['name']}' "
+            f"requested by {who} [dest {destination_digest(d)}]")
 
 
 def parse_mountinfo(text: str) -> list[dict]:
@@ -201,13 +241,13 @@ class Manager:
         return plan
 
     # ---- test --------------------------------------------------------------
-    def test(self, name: str, sync: bool = False) -> dict:
+    def test(self, name: str, sync: bool = False, actor: str = "") -> dict:
         d = self.store.get(name)
 
         def fn(job: dict) -> None:
             self._gate(d, mounting=False)
             try:
-                plan = self._plan(d, job, f"test connection to remote folder '{name}'")
+                plan = self._plan(d, job, approval_text("test", d, actor))
                 job["step"] = "listing the remote root"
                 try:
                     p = self._run(engine.test_command(plan, self.rclone), env=plan.env,
@@ -224,7 +264,7 @@ class Manager:
         return self._start("test", name, fn, sync)
 
     # ---- mount -------------------------------------------------------------
-    def mount(self, name: str, sync: bool = False) -> dict:
+    def mount(self, name: str, sync: bool = False, actor: str = "") -> dict:
         d = self.store.get(name)
         sup = self.support()
         if not sup["supported"]:
@@ -236,7 +276,7 @@ class Manager:
             try:
                 if self._entry(name) is not None:
                     self._unmount_entry(name)  # explicit remount clears a dead/stale entry
-                plan = self._plan(d, job, f"mount remote folder '{name}' read-only", mounting=True)
+                plan = self._plan(d, job, approval_text("mount", d, actor), mounting=True)
                 job["step"] = "mounting"
                 self._set(name, state="connecting", step="mounting")
                 sup2 = self.support()  # the root can disappear between request and mount
