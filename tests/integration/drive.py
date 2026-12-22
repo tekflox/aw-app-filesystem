@@ -18,6 +18,9 @@ API = "http://127.0.0.1:8090"
 ROOT = "/mnt/remote-mounts"
 FAILS = []
 AUD = {"apps": ["code-server"], "agents": True}
+# What core's reverse proxy stamps for a signed-in operator (aw-workspace #97).
+OPERATOR = {"x-aw-proxy-token": os.environ.get("AW_APP_PROXY_TOKEN", ""),
+            "x-aw-identity-kind": "user", "x-aw-identity-sub": "it-operator"}
 
 
 def ok(cond, label):
@@ -26,10 +29,10 @@ def ok(cond, label):
         FAILS.append(label)
 
 
-def api(method, path, body=None):
-    req = urllib.request.Request(API + path, method=method,
+def api(method, path, body=None, headers=OPERATOR, base=API):
+    req = urllib.request.Request(base + path, method=method,
                                  data=json.dumps(body).encode() if body is not None else None,
-                                 headers={"Content-Type": "application/json"})
+                                 headers={"Content-Type": "application/json", **headers})
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
             return r.status, json.loads(r.read() or b"{}")
@@ -125,8 +128,40 @@ def full_cycle(d, expect_file, expect_content, symlink_escape=None):
     ok(s == 200 and not os.path.exists(mp), f"{n}: removed (definition only)")
 
 
+def auth_checks(base=API):
+    """The QA sequence from a client with no proof (a sibling container on the
+    app network, or this process with the headers withheld): denied, no trace."""
+    forged = {"x-aw-identity-kind": "user", "x-aw-identity-sub": "attacker"}
+    body = {"name": "evil", "protocol": "sftp", "host": "fs5-sftp", "username": "bob", "secret": "sftp_pw",
+            "remote_root": "/upload", "host_key": {"type": "ssh-ed25519", "key": "AAAA", "fingerprint": "SHA256:x"}}
+    for label, h in (("no proof", {}), ("forged identity", forged),
+                     ("wrong token", {**forged, "x-aw-proxy-token": "nope"}),
+                     ("api_key kind", {**OPERATOR, "x-aw-identity-kind": "api_key"}),
+                     ("scoped kind", {**OPERATOR, "x-aw-identity-kind": "scoped"}),
+                     ("no identity", {"x-aw-proxy-token": OPERATOR["x-aw-proxy-token"]})):
+        s, _ = api("POST", "/api/definitions", body, h, base)
+        ok(s == 401, f"auth: create denied ({label})")
+        s, _ = api("POST", "/api/definitions/evil/mount", {"confirm_audience": True, "audience": AUD}, h, base)
+        ok(s == 401, f"auth: confirm sharing + mount denied ({label})")
+        s, _ = api("POST", "/api/sftp/hostkey", {"host": "fs5-sftp"}, h, base)
+        ok(s == 401, f"auth: hostkey fetch denied ({label})")
+        s, _ = api("GET", "/api/state", None, h, base)
+        ok(s == 401, f"auth: state denied ({label})")
+    s, _ = api("GET", "/healthz", None, {}, base)
+    ok(s == 200, "auth: /healthz stays open")
+    s, st = api("GET", "/api/state", None, OPERATOR, base)
+    ok(s == 200 and not [d for d in st["definitions"] if d["name"] == "evil"], "auth: denied calls left no definition")
+    ok(not os.path.exists(f"{ROOT}/evil") and not os.path.exists("/data/pending.json"),
+       "auth: denied calls left no mount dir and no pending approval")
+
+
 def main():
     base = {"remote_root": "/"}
+    if os.environ.get("AW_IT_AUTH_ONLY"):
+        auth_checks()
+        print("FAILS:", FAILS, flush=True)
+        sys.exit(1 if FAILS else 0)
+    auth_checks()
     pem_ca = subprocess.run(["cat", "/ca.crt"], capture_output=True, text=True).stdout.strip()
 
     s, st = api("GET", "/api/state")

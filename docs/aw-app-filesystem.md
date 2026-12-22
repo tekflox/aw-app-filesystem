@@ -15,9 +15,12 @@ SFTP (password, key), FTP, FTPS, S3 (moto), SMB (Samba) on a private podman netw
 
 ## Known gaps (verify at activation)
 
+* Live signed-in Settings, the master API key through core (403), and an unauthenticated edge call (401) are not verified; nothing was installed.
+
 * Propagation to real consumers (agent, code-server) needs the host's shared root and the `fuse` grant: not testable without the operator's activation.
 * The audience list is fetched by the panel from `GET /api/apps/-/remote-folders/audience` on the workspace origin; if the panel is served from a different origin and that call fails, mounting is blocked (fail closed) with an explanation.
-* The container's control API sits on the shared app network without its own auth (like other Tier-2 apps): mounts still need a vault approval and a recorded audience confirmation.
+* Control API authorization (core contract aw-workspace #97): every route except `GET /healthz` requires `X-AW-Proxy-Token` equal to `AW_APP_PROXY_TOKEN` (constant-time compare) AND `X-AW-Identity-Kind: user` with a subject, all stamped by core's reverse proxy after IdentityGuard. Anything else (no/wrong token, api_key, scoped, guest, none, duplicated headers, unset env token) gets a generic 401 before routing or body parsing, so there is no side effect. Agents, API keys and sibling containers dialling the app directly cannot manage mounts; a vault approval never substitutes for this. Mutating calls log `audit actor=<sub> <method> <path>`. Requires a core that contains #97 (without it the app denies everything).
+* Residual (not closed by this app): agents with full workspace access run as the workspace uid and can read the 0700 secrets dir, including this proxy token and the vault key, from disk. They are denied at every network door, but the file-level boundary is a platform decision (assessed separately by the Architect).
 * Real Telegram approval flow, real Postgres vault minting and boot behaviour were not exercised (a stand-in vault with the same routes was used).
 * FTP has no rclone `skip_links`: a server-side symlink is visible in a listing; the FTP server decides whether it resolves outside its root.
 * moto does not validate S3 signatures, so S3 `auth_failed` is covered by classification unit tests only.
