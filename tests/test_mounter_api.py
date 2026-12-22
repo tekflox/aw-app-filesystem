@@ -279,9 +279,17 @@ def test_cleanup_stale_unmounts_everything_under_root(w):
 
 # ---- HTTP surface -----------------------------------------------------------
 
+TOKEN = "t0k3n-" + "x" * 40
+OPERATOR = {"x-aw-proxy-token": TOKEN, "x-aw-identity-kind": "user", "x-aw-identity-sub": "op-1"}
+
+
+def authed(app):
+    """A client that behaves like core's proxy for a signed-in operator."""
+    return TestClient(app, headers=OPERATOR)
+
 @pytest.fixture
 def client(w):
-    return TestClient(build_app(w.mgr)), w
+    return authed(build_app(w.mgr, proxy_token=TOKEN)), w
 
 
 BODY = {"name": "docs", "protocol": "sftp", "host": "h.example", "username": "u", "secret": "s",
@@ -349,7 +357,7 @@ def test_http_test_and_hostkey(client, monkeypatch):
 
 def test_unsupported_state_is_reported(tmp_path):
     w = World(tmp_path, fuse=False)
-    c = TestClient(build_app(w.mgr))
+    c = authed(build_app(w.mgr, proxy_token=TOKEN))
     st = c.get("/api/state").json()
     assert not st["supported"] and "fuse" in st["reason"]
     c.post("/api/definitions", json=BODY)
@@ -361,7 +369,8 @@ def test_default_manager_from_env(tmp_path, monkeypatch):
     monkeypatch.setenv("FS_DATA_DIR", str(tmp_path / "d"))
     monkeypatch.setenv("FS_MOUNT_ROOT", str(tmp_path / "nowhere"))
     monkeypatch.setenv("FS_WORKDIR", str(tmp_path / "w"))
-    c = TestClient(build_app())
+    monkeypatch.setenv("AW_APP_PROXY_TOKEN", TOKEN)
+    c = authed(build_app())
     assert c.get("/api/state").json()["supported"] is False
 
 
