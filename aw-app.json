@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "filesystem",
   "name": "Filesystem",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Read-only named remote folders (SFTP, FTP/FTPS, S3-compatible, SMB2/3) mounted with rclone FUSE under a shared root. Settings > Filesystem creates, tests, mounts, unmounts and removes definitions; credentials stay in the workspace vault; running consumers and workspace agents read the mounts at /workspace-remote/<name>.",
   "icon": "folder",
   "tier": "container",
