@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import hashlib
+import json
 import threading
 import time
 import uuid
@@ -51,7 +52,7 @@ def destination(d: dict) -> str:
         path = "/".join(p for p in (base, path) if p)
         proto = f"s3+{u.scheme}"
     elif proto == "s3":
-        host = "s3.amazonaws.com"
+        host = "s3.amazonaws.com"  # validate() stores host="" when there is no custom endpoint
     return scrub(f"{proto}://{host}:{port}/{path}", limit=300)
 
 
@@ -59,9 +60,10 @@ def destination_digest(d: dict) -> str:
     """Stable fingerprint of everything that decides *where* this definition
     connects. A change makes the vault request text (and the pending-request
     key derived from it) different, so the human is asked again."""
-    parts = [d.get("protocol"), d.get("host"), d.get("port"), d.get("remote_root"),
-             d.get("endpoint"), d.get("username"), d.get("secret")]
-    return hashlib.sha256(repr(parts).encode()).hexdigest()[:10]
+    keys = ("protocol", "host", "port", "remote_root", "endpoint", "username", "secret", "auth", "tls",
+            "cleartext_ack", "smb_identity_ack", "domain", "region", "ca_pem", "host_key")
+    parts = {k: d.get(k) for k in keys}
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:10]
 
 
 def approval_text(op: str, d: dict, actor: str) -> str:

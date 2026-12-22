@@ -113,3 +113,24 @@ def test_denied_identities_reach_neither_vault_nor_text(w, monkeypatch):
                            ("/api/definitions/docs/mount", {"confirm_audience": True, "audience": AUD})):
             assert c.post(path, json=body, headers=h).status_code == 401, why
     assert seen == [] and snapshot(w) == before and not w.procs
+
+
+def test_trust_and_transport_fields_change_the_approval_text():
+    base = _def()
+    other_key = {"type": "ssh-ed25519", "key": "B" * 20, "fingerprint": "SHA256:b"}
+    for change in ({"host_key": other_key}, {"auth": "key"}):
+        assert approval_text("mount", {**base, **change}, "op-1") != approval_text("mount", base, "op-1")
+    ftp = _def(protocol="ftp", tls="explicit", port=21)
+    assert approval_text("mount", {**ftp, "tls": "implicit"}, "op-1") != approval_text("mount", ftp, "op-1")
+    assert approval_text("mount", {**ftp, "tls": "none", "cleartext_ack": True}, "op-1") \
+        != approval_text("mount", ftp, "op-1")
+    smb = {**_def(protocol="smb", remote_root="share", smb_identity_ack=True, port=445), "domain": "A"}
+    assert approval_text("mount", {**smb, "domain": "B"}, "op-1") != approval_text("mount", smb, "op-1")
+    ca = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----"
+    assert approval_text("mount", {**ftp, "ca_pem": ca}, "op-1") != approval_text("mount", ftp, "op-1")
+
+
+def test_aws_s3_without_endpoint_uses_real_definition_shape():
+    d = models.validate({"name": "b", "protocol": "s3", "secret": "s", "remote_root": "bkt/p", "host": "s3.eu.example.com"})
+    assert d["host"] == "" and d["port"] == 443 and not d.get("endpoint")
+    assert destination(d) == "s3://s3.amazonaws.com:443/bkt/p"
