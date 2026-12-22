@@ -278,6 +278,24 @@ class Manager:
                 else:
                     self._set(name, state="disconnected", error=e.as_dict(), awaiting_approval=True)
                 raise
+            except Exception as e:  # noqa: BLE001 - never leave 'connecting' or an orphan rclone
+                self._kill(name)
+                try:
+                    self._unmount_entry(name)
+                except Exception:  # noqa: BLE001 - best effort; boot cleanup is the backstop
+                    pass
+                err = FsError("mount_failed", f"internal error while mounting ({type(e).__name__})")
+                self._set(name, state="disconnected", error=err.as_dict())
+                raise err from None
+            except Exception as e:  # noqa: BLE001 - never leave rclone or 'connecting' behind
+                self._kill(name)
+                try:
+                    self._unmount_entry(name)
+                except Exception:  # noqa: BLE001
+                    pass
+                err = FsError("mount_failed", f"internal error ({type(e).__name__})")
+                self._set(name, state="disconnected", error=err.as_dict())
+                raise err from e
             finally:
                 self._prune_workdir(name)
 

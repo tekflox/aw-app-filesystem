@@ -115,7 +115,7 @@ def build_app(manager: Manager | None = None, clean_on_start: bool = True) -> Fa
                 raise FsError("invalid", "audience must list the subscribing apps", field="audience")
             mgr.store.update(name, audience={"digest": digest, "apps": sorted(map(str, aud["apps"])),
                                              "agents": True, "confirmed_at": time.time()})
-        elif not d.get("audience") or (digest and digest != d["audience"].get("digest")):
+        elif not d.get("audience") or not digest or digest != d["audience"].get("digest"):
             raise FsError("audience_unconfirmed",
                           "the sharing disclosure has not been confirmed for the current audience")
         return mgr.mount(name)
@@ -130,6 +130,10 @@ def build_app(manager: Manager | None = None, clean_on_start: bool = True) -> Fa
 
     @app.post("/api/sftp/hostkey")
     def sftp_hostkey(body: dict = Body(...)):
-        return hostkey.fetch(str(body.get("host", "")), int(body.get("port") or 22))
+        try:
+            port = int(body.get("port") or 22)
+        except (TypeError, ValueError):
+            raise FsError("invalid", "port must be a number", field="port") from None
+        return hostkey.fetch(str(body.get("host", "")), port)
 
     return app

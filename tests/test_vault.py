@@ -39,14 +39,14 @@ def test_pending_then_approved_persists_then_forgets(tmp_path):
     v = vault(tmp_path, (200, {"status": "pending", "request_id": "r9"}),
               (200, {"status": "pending"}), (200, {"status": "approved", "value": "pw"}))
     assert v.acquire("s", "why", on_pending=seen.append) == "pw"
-    assert seen and v.pending.get("s") == ""
+    assert seen and v.pending.get("s\x00why") == ""
 
 
 def test_timeout_keeps_request_and_next_call_resumes_without_reasking(tmp_path):
     v = vault(tmp_path, (200, {"status": "pending", "request_id": "r9"}))
     with pytest.raises(FsError) as e:
         v.acquire("s", "why", max_wait_s=0)
-    assert e.value.code == "approval_pending" and v.pending.get("s") == "r9"
+    assert e.value.code == "approval_pending" and v.pending.get("s\x00why") == "r9"
     v2 = Vault("http://x", "k", v.pending, call=Fake((200, {"status": "approved", "value": "pw"})))
     assert v2.acquire("s", "why") == "pw"
     assert [c[0] for c in v2._call.calls] == ["GET"]  # resumed, no new POST
@@ -73,17 +73,17 @@ def test_vault_failures_are_distinct(tmp_path, answers, code):
 
 def test_stale_pending_id_is_dropped_and_reasked(tmp_path):
     v = vault(tmp_path, (404, {}), (200, {"status": "approved", "value": "pw"}))
-    v.pending.remember("s", "old")
+    v.pending.remember("s\x00why", "old")
     assert v.acquire("s", "why") == "pw"
     assert [c[0] for c in v._call.calls] == ["GET", "POST"]
 
 
 def test_resume_error_and_poll_error(tmp_path):
     v = vault(tmp_path, (403, {"detail": "'s' was denied by the human."}))
-    v.pending.remember("s", "r")
+    v.pending.remember("s\x00w", "r")
     with pytest.raises(FsError) as e:
         v.acquire("s", "w")
-    assert e.value.code == "approval_denied" and v.pending.get("s") == ""
+    assert e.value.code == "approval_denied" and v.pending.get("s\x00w") == ""
     v = vault(tmp_path, (200, {"status": "pending", "request_id": "r"}), (403, {"detail": "expired"}))
     with pytest.raises(FsError) as e:
         v.acquire("s", "w")
@@ -98,3 +98,13 @@ def test_pending_store_tolerates_garbage(tmp_path):
     p.forget("x")
     p.forget("x")
     assert p.get("x") == ""
+
+
+def test_pending_approval_is_not_shared_between_test_and_mount(tmp_path):
+    v = vault(tmp_path, (200, {"status": "pending", "request_id": "rt"}),
+              (200, {"status": "pending", "request_id": "rm"}))
+    for reason in ("test it", "mount it"):
+        with pytest.raises(FsError):
+            v.acquire("s", reason, max_wait_s=0)
+    assert v.pending.get("s\x00test it") == "rt" and v.pending.get("s\x00mount it") == "rm"
+    assert [c[0] for c in v._call.calls] == ["POST", "POST"]

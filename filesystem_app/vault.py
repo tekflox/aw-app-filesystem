@@ -114,15 +114,18 @@ class Vault:
             raise FsError("vault_forbidden", "this app has no vault key",
                           hint="The workspace issues the key at start; restart the app after the "
                                "fuse grant is applied.")
-        request_id = self.pending.get(name)
+        # Keyed by name AND purpose: an approval the human gave for "test" must
+        # never be consumed by a "mount" (which shares the folder).
+        key = f"{name}\x00{reason}"
+        request_id = self.pending.get(key)
         body: dict = {}
         if request_id:
             status, body = self._call("GET", f"/requests/{request_id}")
             if status == 404 or (status == 403 and "unknown or has expired" in str(body)):
-                self.pending.forget(name)
+                self.pending.forget(key)
                 request_id = ""
             elif status >= 400:
-                self.pending.forget(name)
+                self.pending.forget(key)
                 raise self._fail(name, status, body)
         if not request_id:
             status, body = self._call("POST", f"/secrets/{name}/read",
@@ -132,22 +135,22 @@ class Vault:
                 raise self._fail(name, status, body)
             request_id = str(body.get("request_id") or "")
             if body.get("status") == "pending" and request_id:
-                self.pending.remember(name, request_id)
+                self.pending.remember(key, request_id)
         deadline = self._clock() + max_wait_s
         while True:
             st = body.get("status")
             if st == "approved" or (st is None and body.get("value") is not None):
-                self.pending.forget(name)
+                self.pending.forget(key)
                 value = body.get("value")
                 if not isinstance(value, str) or not value:
                     raise FsError("approval_expired",
                                   f"'{name}' was approved but its one-shot value was already delivered")
                 return value
             if st in ("denied", "rejected"):
-                self.pending.forget(name)
+                self.pending.forget(key)
                 raise FsError("approval_denied", f"'{name}' was denied")
             if st == "expired":
-                self.pending.forget(name)
+                self.pending.forget(key)
                 raise FsError("approval_expired", f"the approval request for '{name}' expired unanswered")
             if st != "pending" or not request_id:
                 raise FsError("vault_unavailable", f"unexpected vault answer for '{name}'")
@@ -159,5 +162,5 @@ class Vault:
             self._sleep(POLL_INTERVAL_S)
             status, body = self._call("GET", f"/requests/{request_id}")
             if status >= 400:
-                self.pending.forget(name)
+                self.pending.forget(key)
                 raise self._fail(name, status, body)

@@ -324,6 +324,7 @@ def test_http_mount_requires_confirmation_and_blocks_edit_while_mounted(client):
     # audience changed since confirmation: must be re-confirmed
     r = c.post("/api/definitions/docs/mount", json={"audience": {"apps": ["code-server", "kb"]}})
     assert r.json()["code"] == "audience_unconfirmed"
+    assert c.post("/api/definitions/docs/mount", json={}).json()["code"] == "audience_unconfirmed"  # review 1
     assert audience_digest({"apps": ["b", "a"]}) == audience_digest({"apps": ["a", "b"]}) and audience_digest(None) == audience_digest({})
     assert c.post("/api/definitions/docs/unmount").json()["status"] == "done"
     bad = c.post("/api/definitions/docs/mount", json={"confirm_audience": True, "audience": "x"})
@@ -362,3 +363,48 @@ def test_default_manager_from_env(tmp_path, monkeypatch):
     monkeypatch.setenv("FS_WORKDIR", str(tmp_path / "w"))
     c = TestClient(build_app())
     assert c.get("/api/state").json()["supported"] is False
+
+
+def test_mount_without_audience_in_body_is_refused_even_if_previously_confirmed(client):
+    c, w = client
+    c.post("/api/definitions", json=BODY)
+    aud = {"apps": ["code-server"], "agents": True}
+    assert c.post("/api/definitions/docs/mount", json={"confirm_audience": True, "audience": aud}).status_code == 200
+    import time
+    time.sleep(0.5)
+    c.post("/api/definitions/docs/unmount")
+    r = c.post("/api/definitions/docs/mount", json={})
+    assert r.status_code == 409 and r.json()["code"] == "audience_unconfirmed"
+
+
+def test_unexpected_error_during_mount_kills_rclone_and_resets_state(w, monkeypatch):
+    w.define()
+    orig = Manager._probe
+
+    def boom(mp):
+        raise RuntimeError("secret pw")
+    monkeypatch.setattr(Manager, "_probe", staticmethod(boom))
+    job = w.mgr.mount("docs", sync=True)
+    assert job["status"] == "failed" and "pw" not in json.dumps(job)
+    s = w.mgr.state("docs")
+    assert s["state"] == "disconnected" and s["error"]["code"] == "mount_failed"
+    assert w.procs and w.procs[0].returncode == -15 and not s["entry_present"]
+    monkeypatch.setattr(Manager, "_probe", staticmethod(orig))
+
+
+def test_unexpected_error_during_mount_does_not_stick_in_connecting(w):
+    w.define()
+
+    def boom(*a, **k):
+        raise PermissionError("rclone not executable pw")
+    w.mgr._popen = boom
+    job = w.mgr.mount("docs", sync=True)
+    assert job["status"] == "failed" and job["error"]["code"] == "mount_failed" and "pw" not in json.dumps(job)
+    s = w.mgr.state("docs")
+    assert s["state"] == "disconnected" and s["error"]["code"] == "mount_failed"
+
+
+def test_hostkey_endpoint_bad_port_is_a_validation_error(client):
+    c, _ = client
+    r = c.post("/api/sftp/hostkey", json={"host": "h", "port": "abc"})
+    assert r.status_code == 400 and r.json()["field"] == "port"
